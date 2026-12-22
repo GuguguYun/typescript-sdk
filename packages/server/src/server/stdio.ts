@@ -1,7 +1,7 @@
 import type { Readable, Writable } from 'node:stream';
 
 import type { JSONRPCMessage, Transport } from '@modelcontextprotocol/core-internal';
-import { ReadBuffer, serializeMessage } from '@modelcontextprotocol/core-internal';
+import { InvalidJSONRPCMessageError, ProtocolErrorCode, ReadBuffer, serializeMessage } from '@modelcontextprotocol/core-internal';
 import { process } from '@modelcontextprotocol/server/_shims';
 
 /**
@@ -147,8 +147,30 @@ export class StdioServerTransport implements Transport {
                 this.onmessage?.(message);
             } catch (error) {
                 this.onerror?.(error as Error);
+                if (error instanceof InvalidJSONRPCMessageError) {
+                    this._rejectInvalidRequest(error.value);
+                }
             }
         }
+    }
+
+    /**
+     * Answers a request that is not a valid JSON-RPC message with -32600, echoing its id as the
+     * HTTP entry does, so the sender gets an error instead of waiting for a response that never comes.
+     */
+    private _rejectInvalidRequest(value: unknown): void {
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+            return;
+        }
+        const { method, id } = value as { method?: unknown; id?: unknown };
+        if (typeof method !== 'string' || (typeof id !== 'string' && typeof id !== 'number')) {
+            return;
+        }
+        this.send({
+            jsonrpc: '2.0',
+            id,
+            error: { code: ProtocolErrorCode.InvalidRequest, message: 'Invalid Request: the message is not a valid JSON-RPC request' }
+        }).catch(error => this.onerror?.(error as Error));
     }
 
     async close(): Promise<void> {

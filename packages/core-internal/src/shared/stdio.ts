@@ -4,6 +4,20 @@ import { JSONRPCMessageSchema } from '../types/index';
 export const STDIO_DEFAULT_MAX_BUFFER_SIZE = 10 * 1024 * 1024;
 
 /**
+ * Thrown by {@linkcode ReadBuffer.readMessage} for a line that is JSON but not a JSON-RPC
+ * message. `value` is the parsed line, so a transport can still answer a request in it.
+ */
+export class InvalidJSONRPCMessageError extends Error {
+    constructor(
+        readonly value: unknown,
+        cause: Error
+    ) {
+        super(cause.message, { cause });
+        this.name = 'InvalidJSONRPCMessageError';
+    }
+}
+
+/**
  * Buffers a continuous stdio stream into discrete JSON-RPC messages.
  */
 export class ReadBuffer {
@@ -55,17 +69,23 @@ export class ReadBuffer {
             // Decode after advancing, so a line too long for a string throws only once.
             const line = bytes.toString('utf8', 0, index).replace(/\r$/, '');
 
+            let value: unknown;
             try {
-                return deserializeMessage(line);
+                value = JSON.parse(line);
             } catch (error) {
                 // Skip non-JSON lines (e.g., debug output from hot-reload tools like
-                // tsx or nodemon that write to stdout). Schema validation errors still
-                // throw so malformed-but-valid-JSON messages surface via onerror.
+                // tsx or nodemon that write to stdout).
                 if (error instanceof SyntaxError) {
                     continue;
                 }
                 throw error;
             }
+            // Schema validation errors still throw so malformed-but-valid-JSON messages surface via onerror.
+            const parsed = JSONRPCMessageSchema.safeParse(value);
+            if (!parsed.success) {
+                throw new InvalidJSONRPCMessageError(value, parsed.error);
+            }
+            return parsed.data;
         }
         return null;
     }

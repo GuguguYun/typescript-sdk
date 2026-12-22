@@ -1,6 +1,6 @@
 import { constants } from 'node:buffer';
 
-import { ReadBuffer, serializeMessage, STDIO_DEFAULT_MAX_BUFFER_SIZE } from '../../src/shared/stdio';
+import { InvalidJSONRPCMessageError, ReadBuffer, serializeMessage, STDIO_DEFAULT_MAX_BUFFER_SIZE } from '../../src/shared/stdio';
 import type { JSONRPCMessage } from '../../src/types/index';
 
 const testMessage: JSONRPCMessage = {
@@ -180,7 +180,22 @@ describe('non-JSON line filtering', () => {
         const readBuffer = new ReadBuffer();
         readBuffer.append(Buffer.from('{"not": "a jsonrpc message"}\n'));
 
-        expect(() => readBuffer.readMessage()).toThrow();
+        expect(() => readBuffer.readMessage()).toThrow(InvalidJSONRPCMessageError);
+    });
+
+    test('should carry the parsed line on a schema validation error', () => {
+        const readBuffer = new ReadBuffer();
+        readBuffer.append(Buffer.from('{"jsonrpc":"2.0","id":7,"method":"tools/list","params":null}\n'));
+
+        let error: unknown;
+        try {
+            readBuffer.readMessage();
+        } catch (error_) {
+            error = error_;
+        }
+        expect(error).toBeInstanceOf(InvalidJSONRPCMessageError);
+        expect((error as InvalidJSONRPCMessageError).value).toEqual({ jsonrpc: '2.0', id: 7, method: 'tools/list', params: null });
+        expect(readBuffer.readMessage()).toBeNull();
     });
 });
 

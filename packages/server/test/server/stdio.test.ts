@@ -487,3 +487,42 @@ test('should fire onerror and close when ReadBuffer overflows', async () => {
     expect(receivedError?.message).toMatch(/ReadBuffer exceeded maximum size/);
     expect(closeCount).toBe(1);
 });
+
+test('should answer an invalid request with -32600 and its id', async () => {
+    const server = new StdioServerTransport(input, output);
+    const errors: Error[] = [];
+    server.onerror = error => {
+        errors.push(error);
+    };
+    const received: JSONRPCMessage[] = [];
+    server.onmessage = message => {
+        received.push(message);
+    };
+
+    await server.start();
+    for (const line of [
+        '{"jsonrpc":"2.0","id":7,"method":"tools/list","params":null}',
+        '{"jsonrpc":"1.0","id":"a","method":"ping"}',
+        // Not answerable: no usable id, a notification, a response.
+        '{"jsonrpc":"2.0","id":null,"method":"ping"}',
+        '{"jsonrpc":"2.0","method":"notifications/progress","params":5}',
+        '{"jsonrpc":"2.0","id":9,"result":5}',
+        '{"jsonrpc":"2.0","id":8,"method":"ping"}'
+    ]) {
+        input.push(line + '\n');
+    }
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    expect(errors).toHaveLength(5);
+    expect(received).toEqual([{ jsonrpc: '2.0', id: 8, method: 'ping' }]);
+    const answers: JSONRPCMessage[] = [];
+    for (let message = outputBuffer.readMessage(); message !== null; message = outputBuffer.readMessage()) {
+        answers.push(message);
+    }
+    expect(answers).toEqual([
+        { jsonrpc: '2.0', id: 7, error: { code: -32_600, message: 'Invalid Request: the message is not a valid JSON-RPC request' } },
+        { jsonrpc: '2.0', id: 'a', error: { code: -32_600, message: 'Invalid Request: the message is not a valid JSON-RPC request' } }
+    ]);
+
+    await server.close();
+});
